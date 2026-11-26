@@ -21,28 +21,20 @@ const currentShareCode = computed(() => {
   return typeof rawValue === "string" ? rawValue.trim() : "";
 });
 
+const resolvedBackdropUrl = computed(
+  () => track.value?.background_url || track.value?.cover_url || "",
+);
+
 const pageBackdropStyle = computed(() => {
-  const backgroundUrl = track.value?.background_url ?? "";
-  if (!backgroundUrl) {
+  if (!resolvedBackdropUrl.value) {
     return {};
   }
 
   return {
-    backgroundImage: `url("${backgroundUrl}")`,
+    backgroundImage: `url("${resolvedBackdropUrl.value}")`,
   };
 });
-const hasImageBackdrop = computed(() => Boolean(track.value?.background_url));
-
-function syncGlobalBackdrop(backgroundUrl: string | null | undefined): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-
-  document.documentElement.style.setProperty(
-    "--app-page-backdrop-image",
-    backgroundUrl ? `url("${backgroundUrl}")` : "none",
-  );
-}
+const hasImageBackdrop = computed(() => Boolean(resolvedBackdropUrl.value));
 
 const audioDownloadLabel = computed(() => {
   const { loaded, total } = downloadProgress.value;
@@ -135,23 +127,17 @@ watch(
   { immediate: true },
 );
 
-watch(
-  () => track.value?.background_url,
-  (backgroundUrl) => {
-    syncGlobalBackdrop(backgroundUrl);
-  },
-  { immediate: true },
-);
-
 onBeforeUnmount(() => {
-  syncGlobalBackdrop(null);
   trackStore.teardown();
 });
 </script>
 
 <template>
   <div class="page-shell">
-    <div class="page-shell__cover" :style="pageBackdropStyle"></div>
+    <div
+      :class="['page-shell__cover', { 'page-shell__cover--active': hasImageBackdrop }]"
+      :style="pageBackdropStyle"
+    ></div>
     <div class="page-shell__veil"></div>
     <div class="page-shell__grain"></div>
 
@@ -226,13 +212,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .track-page-surface {
-  --text: #fff9f0;
+  --text: #fff9f4;
   --muted: #d6dde5;
   --track-page-label: #e8c8d7;
-  --track-page-heading-shadow: 0 4px 24px rgba(0, 0, 0, 0.22);
-  --track-page-panel-bg: rgba(44, 52, 63, 0.18);
-  --track-page-panel-bg-strong: rgba(34, 41, 52, 0.24);
-  --track-page-panel-border: rgba(255, 255, 255, 0.12);
+  --track-page-heading-shadow: 0 2px 14px rgba(0, 0, 0, 0.32);
+  --track-page-panel-bg: rgba(16, 13, 18, 0.42);
+  --track-page-panel-bg-strong: rgba(12, 10, 14, 0.32);
+  --track-page-panel-border: rgba(255, 255, 255, 0.11);
   --track-page-action-bg: rgba(255, 134, 181, 0.24);
   position: relative;
   isolation: isolate;
@@ -246,20 +232,16 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   z-index: 0;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: inherit;
-  background-image:
-    radial-gradient(circle at top left, rgba(255, 210, 228, 0.08), transparent 34%),
-    linear-gradient(140deg, rgba(255, 241, 246, 0.08), rgba(245, 225, 234, 0.04));
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
-  opacity: 0.42;
-  backdrop-filter: blur(12px) saturate(1.04);
-  -webkit-backdrop-filter: blur(12px) saturate(1.04);
+  background:
+    radial-gradient(circle at top left, rgba(255, 210, 228, 0.06), transparent 36%),
+    rgba(12, 10, 14, 0.46);
+  backdrop-filter: blur(24px) saturate(1.12);
+  -webkit-backdrop-filter: blur(24px) saturate(1.12);
   box-shadow:
-    0 32px 90px rgba(0, 0, 0, 0.28),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+    0 28px 80px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .track-page-surface::after {
@@ -268,28 +250,33 @@ onBeforeUnmount(() => {
   inset: 0;
   z-index: 0;
   border-radius: inherit;
-  background:
-    linear-gradient(180deg, rgba(255, 245, 249, 0.06), rgba(255, 239, 245, 0.03) 20%, rgba(38, 26, 34, 0.06) 48%, rgba(38, 26, 34, 0.14) 100%),
-    rgba(54, 38, 47, 0.08);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.03) 0%,
+    transparent 24%,
+    rgba(0, 0, 0, 0.14) 100%
+  );
   pointer-events: none;
 }
 
 .track-page-surface--with-image {
-  --text: #fffdf9;
-  --muted: #e0e7ee;
+  --text: #ffffff;
+  --muted: #dce3eb;
   --track-page-label: #f1cddd;
-  --track-page-heading-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
-  --track-page-panel-bg: rgba(36, 22, 31, 0.16);
-  --track-page-panel-bg-strong: rgba(24, 14, 22, 0.22);
-  --track-page-panel-border: rgba(255, 255, 255, 0.14);
-  --track-page-action-bg: rgba(255, 134, 181, 0.34);
+  --track-page-heading-shadow: 0 3px 18px rgba(0, 0, 0, 0.38);
+  --track-page-panel-bg: rgba(14, 11, 16, 0.44);
+  --track-page-panel-bg-strong: rgba(10, 8, 12, 0.34);
+  --track-page-panel-border: rgba(255, 255, 255, 0.12);
+  --track-page-action-bg: rgba(255, 134, 181, 0.3);
 }
 
 .track-page-surface--with-image::after {
-  background:
-    linear-gradient(180deg, rgba(22, 12, 18, 0.05), rgba(22, 12, 18, 0.12) 24%, rgba(22, 12, 18, 0.18) 62%, rgba(22, 12, 18, 0.26) 100%),
-    radial-gradient(circle at 18% 12%, rgba(255, 219, 232, 0.08), transparent 28%),
-    rgba(28, 14, 21, 0.10);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.025) 0%,
+    transparent 28%,
+    rgba(0, 0, 0, 0.18) 100%
+  );
 }
 
 .track-page {

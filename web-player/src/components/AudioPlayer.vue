@@ -1,9 +1,44 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { formatDurationSeconds } from "@/utils/format";
 
 type PlaybackMode = "stop" | "loop";
+
+const VOLUME_STORAGE_KEY = "music-share:volume";
+
+function readStoredVolume(): number {
+  if (typeof window === "undefined") {
+    return 1;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (raw === null) {
+      return 1;
+    }
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) {
+      return Math.min(1, Math.max(0, parsed));
+    }
+  } catch {
+    // Ignore storage access errors (e.g. private browsing).
+  }
+
+  return 1;
+}
+
+function writeStoredVolume(nextVolume: number): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  try {
+    window.localStorage.setItem(VOLUME_STORAGE_KEY, nextVolume.toFixed(2));
+  } catch {
+    // Ignore storage access errors.
+  }
+}
 
 const props = defineProps<{
   sourceUrl: string;
@@ -16,6 +51,25 @@ const isPlaying = ref(false);
 const currentTime = ref(0);
 const duration = ref(Math.max(props.durationMs / 1000, 0));
 const playbackMode = ref<PlaybackMode>("stop");
+
+const initialVolume = readStoredVolume();
+const volume = ref(initialVolume);
+const isMuted = ref(initialVolume === 0);
+const lastNonZeroVolume = ref(initialVolume > 0 ? initialVolume : 0.8);
+
+function syncAudioVolume(): void {
+  const audio = audioRef.value;
+  if (!audio) {
+    return;
+  }
+
+  audio.volume = volume.value;
+  audio.muted = isMuted.value;
+}
+
+onMounted(() => {
+  syncAudioVolume();
+});
 
 watch(
   () => props.sourceUrl,
@@ -32,6 +86,7 @@ watch(
     audio.pause();
     audio.currentTime = 0;
     audio.loop = playbackMode.value === "loop";
+    syncAudioVolume();
     audio.load();
   },
 );
@@ -51,8 +106,25 @@ const progressPercent = computed(() => {
 });
 
 const sliderStyle = computed(() => ({
-  background: `linear-gradient(90deg, rgba(255, 95, 149, 0.96) 0%, rgba(255, 143, 183, 0.96) ${progressPercent.value}%, rgba(255, 255, 255, 0.12) ${progressPercent.value}%, rgba(255, 255, 255, 0.12) 100%)`,
+  background: `linear-gradient(90deg, rgba(255, 95, 149, 0.96) 0%, rgba(255, 143, 183, 0.96) ${progressPercent.value}%, rgba(255, 255, 255, 0.14) ${progressPercent.value}%, rgba(255, 255, 255, 0.14) 100%)`,
 }));
+
+const effectiveVolume = computed(() => (isMuted.value ? 0 : volume.value));
+const effectiveVolumePercent = computed(() => Math.round(effectiveVolume.value * 100));
+
+const volumeSliderStyle = computed(() => ({
+  background: `linear-gradient(90deg, rgba(255, 95, 149, 0.94) 0%, rgba(255, 143, 183, 0.94) ${effectiveVolumePercent.value}%, rgba(255, 255, 255, 0.14) ${effectiveVolumePercent.value}%, rgba(255, 255, 255, 0.14) 100%)`,
+}));
+
+const volumeLevel = computed<"muted" | "low" | "high">(() => {
+  if (effectiveVolume.value <= 0.001) {
+    return "muted";
+  }
+  if (effectiveVolume.value < 0.5) {
+    return "low";
+  }
+  return "high";
+});
 
 async function togglePlayback(): Promise<void> {
   const audio = audioRef.value;
@@ -82,6 +154,7 @@ function handleLoadedMetadata(): void {
     duration.value = audio.duration;
   }
   audio.loop = playbackMode.value === "loop";
+  syncAudioVolume();
 }
 
 function handleTimeUpdate(): void {
@@ -114,6 +187,44 @@ function handleSeek(event: Event): void {
   }
 }
 
+function handleVolumeInput(event: Event): void {
+  const rawValue = Number((event.target as HTMLInputElement).value);
+  const clamped = Math.min(1, Math.max(0, Number.isFinite(rawValue) ? rawValue : 0));
+  volume.value = clamped;
+  isMuted.value = clamped === 0;
+  if (clamped > 0) {
+    lastNonZeroVolume.value = clamped;
+  }
+  writeStoredVolume(clamped);
+  syncAudioVolume();
+}
+
+function toggleMute(): void {
+  if (isMuted.value || volume.value <= 0.001) {
+    const restored = lastNonZeroVolume.value > 0 ? lastNonZeroVolume.value : 0.8;
+    volume.value = restored;
+    isMuted.value = false;
+    writeStoredVolume(restored);
+  } else {
+    lastNonZeroVolume.value = volume.value;
+    isMuted.value = true;
+  }
+  syncAudioVolume();
+}
+
+function handleVolumeChange(): void {
+  const audio = audioRef.value;
+  if (!audio) {
+    return;
+  }
+
+  volume.value = audio.volume;
+  isMuted.value = audio.muted || audio.volume === 0;
+  if (audio.volume > 0) {
+    lastNonZeroVolume.value = audio.volume;
+  }
+}
+
 onBeforeUnmount(() => {
   audioRef.value?.pause();
 });
@@ -131,6 +242,7 @@ onBeforeUnmount(() => {
       @play="handlePlay"
       @pause="handlePause"
       @ended="handleEnded"
+      @volumechange="handleVolumeChange"
     />
 
     <div class="audio-player__header">
@@ -192,6 +304,78 @@ onBeforeUnmount(() => {
             <span></span>
           </span>
         </button>
+      </div>
+
+      <div class="audio-player__volume" role="group" aria-label="音量控制">
+        <button
+          class="audio-player__volume-button"
+          type="button"
+          :aria-label="volumeLevel === 'muted' ? '取消静音' : '静音'"
+          :aria-pressed="volumeLevel === 'muted'"
+          @click="toggleMute"
+        >
+          <svg
+            v-if="volumeLevel === 'muted'"
+            class="audio-player__volume-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <line x1="22" y1="9" x2="16" y2="15" />
+            <line x1="16" y1="9" x2="22" y2="15" />
+          </svg>
+          <svg
+            v-else-if="volumeLevel === 'low'"
+            class="audio-player__volume-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+          </svg>
+          <svg
+            v-else
+            class="audio-player__volume-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </svg>
+        </button>
+
+        <input
+          class="audio-player__range audio-player__volume-range"
+          type="range"
+          min="0"
+          max="1"
+          step="0.01"
+          :value="effectiveVolume"
+          :style="volumeSliderStyle"
+          aria-label="音量"
+          :aria-valuetext="`${effectiveVolumePercent}%`"
+          @input="handleVolumeInput"
+        />
+
+        <span class="audio-player__volume-value" aria-hidden="true">
+          {{ effectiveVolumePercent }}%
+        </span>
       </div>
     </div>
   </section>
@@ -350,6 +534,70 @@ onBeforeUnmount(() => {
   height: 30px;
   border-radius: 999px;
   background: #ffffff;
+}
+
+.audio-player__volume {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.06), transparent 60%),
+    var(--track-page-panel-bg-strong, rgba(12, 10, 14, 0.34));
+  box-shadow: inset 0 0 0 1px var(--track-page-panel-border, rgba(255, 255, 255, 0.1));
+}
+
+.audio-player__volume-button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  transition: background 160ms ease, color 160ms ease, transform 160ms ease;
+}
+
+.audio-player__volume-button:hover {
+  background: rgba(255, 143, 183, 0.22);
+  transform: translateY(-1px);
+}
+
+.audio-player__volume-button:active {
+  transform: translateY(0);
+}
+
+.audio-player__volume-icon {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+
+.audio-player__volume-range {
+  height: 6px;
+}
+
+.audio-player__volume-range::-webkit-slider-thumb {
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 0 0 4px rgba(255, 143, 183, 0.22);
+}
+
+.audio-player__volume-range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 0 0 4px rgba(255, 143, 183, 0.22);
+}
+
+.audio-player__volume-value {
+  text-align: right;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--track-page-label, var(--muted));
+  user-select: none;
 }
 
 .app-shell--mobile .audio-player {
